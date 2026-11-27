@@ -5,7 +5,7 @@ import pandas as pd
 csv_file = "video_report.csv"
 
 # 允许的时长误差（秒）
-DURATION_TOL_SEC = 1.0
+DURATION_TOL_SEC = 1.5
 
 # 读取 CSV
 df = pd.read_csv(csv_file)
