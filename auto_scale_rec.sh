@@ -133,6 +133,11 @@ process_video() {
     filename=$(basename "$input")
     out="$dir/${OUTPUT_PREFIX}${filename}"
 
+    if [[ -e "$out" ]]; then
+        echo "跳过      $input  （输出已存在: $out）"
+        return 0
+    fi
+
     read -r w h < <(get_wh "$input")
     configure_scaling "$w" "$h"
 
@@ -155,7 +160,7 @@ echo "目标等效分辨率     : sqrt(宽*高) ≈ $TARGET_GM  (像素数 > $TA
 echo "整数比分母上限     : $MAX_Q    复杂度惩罚 = $COMPLEXITY_PENALTY"
 echo
 
-find "$WORK_DIR" -type f \( -iname "*.mp4" -o -iname "*.mkv" -o -iname "*.avi" \
+find "$WORK_DIR" -type f ! -iname "${OUTPUT_PREFIX}*" \( -iname "*.mp4" -o -iname "*.mkv" -o -iname "*.avi" \
     -o -iname "*.mov" -o -iname "*.flv" -o -iname "*.webm" \) -print0 |
 while IFS= read -r -d '' f; do
     process_video "$f"
