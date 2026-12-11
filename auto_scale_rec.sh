@@ -34,6 +34,28 @@ set -u
 
 WORK_DIR="${1:-.}"
 
+# 仅在终端输出且未设置 NO_COLOR 时启用 ANSI 颜色。
+if [[ -t 1 && -z ${NO_COLOR:-} ]]; then
+    COLOR_RESET=$'\033[0m'
+    COLOR_PROGRESS=$'\033[1;32m'
+    COLOR_SKIP=$'\033[1;33m'
+    COLOR_ERROR=$'\033[1;31m'
+else
+    COLOR_RESET=""
+    COLOR_PROGRESS=""
+    COLOR_SKIP=""
+    COLOR_ERROR=""
+fi
+
+on_signal() {
+    trap - INT TERM
+    printf '\n%s已中断，退出脚本。%s\n' "$COLOR_ERROR" "$COLOR_RESET"
+    exit "$1"
+}
+
+trap 'on_signal 130' INT
+trap 'on_signal 143' TERM
+
 # -------------------------------- 可调参数 --------------------------------
 TARGET_GM=1440           # 目标"等效分辨率" sqrt(宽*高)；1440 对应 1920x1080
 MAX_Q=8                  # 缩放系数 p/q 的最大分母：越大越精确，但比例越"复杂"
@@ -136,14 +158,16 @@ process_video() {
     out="$dir/${OUTPUT_PREFIX}${filename}"
 
     if [[ -e "$out" ]]; then
-        echo "[$index/$total] 跳过      $input  （输出已存在: $out）"
+        printf '%s[%d/%d] 跳过      %s  （输出已存在: %s）%s\n' \
+            "$COLOR_SKIP" "$index" "$total" "$input" "$out" "$COLOR_RESET"
         return 0
     fi
 
     read -r w h < <(get_wh "$input")
     configure_scaling "$w" "$h"
 
-    echo "[$index/$total] 压缩      ${desc}  $input"
+    printf '%s[%d/%d] 压缩      %s  %s%s\n' \
+        "$COLOR_PROGRESS" "$index" "$total" "$desc" "$input" "$COLOR_RESET"
 
     ffmpeg -hide_banner \
         -nostdin -y \
@@ -154,7 +178,15 @@ process_video() {
         -pix_fmt yuv420p \
         -preset "$NVENC_PRESET" \
         -cq "$NVENC_CQ" \
-        -c:a copy "$out" || echo "  ！ffmpeg 处理失败: $input"
+        -c:a copy "$out"
+    status=$?
+
+    case "$status" in
+        130|143) on_signal "$status" ;;
+        0) ;;
+        *) printf '%s  ！ffmpeg 处理失败: %s%s\n' \
+               "$COLOR_ERROR" "$input" "$COLOR_RESET" ;;
+    esac
 }
 
 echo "工作目录           : $WORK_DIR"
@@ -170,8 +202,8 @@ find_videos() {
 total=$(( $(find_videos | tr -cd '\0' | wc -c) ))
 index=0
 
-find_videos |
+# 使用进程替代让 while 在当前 shell 中运行，确保 Ctrl+C 能退出整个脚本。
 while IFS= read -r -d '' f; do
     index=$((index + 1))
     process_video "$f" "$index" "$total"
-done
+done < <(find_videos)

@@ -1,3 +1,24 @@
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+    COLOR_RESET=$'\033[0m'
+    COLOR_PROGRESS=$'\033[1;32m'
+    COLOR_SKIP=$'\033[1;33m'
+    COLOR_ERROR=$'\033[1;31m'
+else
+    COLOR_RESET=""
+    COLOR_PROGRESS=""
+    COLOR_SKIP=""
+    COLOR_ERROR=""
+fi
+
+on_signal() {
+    trap - INT TERM
+    printf '\n%s已中断，退出脚本。%s\n' "$COLOR_ERROR" "$COLOR_RESET"
+    exit "$1"
+}
+
+trap 'on_signal 130' INT
+trap 'on_signal 143' TERM
+
 find_videos() {
     find . -type f ! -iname "half_*" \( -iname "*.mp4" -o -iname "*.mkv" -o -iname "*.avi" -o -iname "*.mov" -o -iname "*.flv" -o -iname "*.webm" \) -print0
 }
@@ -5,18 +26,21 @@ find_videos() {
 total=$(( $(find_videos | tr -cd '\0' | wc -c) ))
 index=0
 
-find_videos | while IFS= read -r -d '' f; do
+# 使用进程替代让 while 在当前 shell 中运行，确保 Ctrl+C 能退出整个脚本。
+while IFS= read -r -d '' f; do
     index=$((index + 1))
     dir=$(dirname "$f")
     filename=$(basename "$f")
     out="$dir/half_$filename"
 
     if [ -e "$out" ]; then
-        echo "[$index/$total] 跳过（输出已存在）: $f"
+        printf '%s[%d/%d] 跳过（输出已存在）: %s%s\n' \
+            "$COLOR_SKIP" "$index" "$total" "$f" "$COLOR_RESET"
         continue
     fi
 
-    echo "[$index/$total] 压缩: $f"
+    printf '%s[%d/%d] 压缩: %s%s\n' \
+        "$COLOR_PROGRESS" "$index" "$total" "$f" "$COLOR_RESET"
     ffmpeg -hide_banner \
         -nostdin -y \
         -threads 0 \
@@ -26,4 +50,12 @@ find_videos | while IFS= read -r -d '' f; do
         -preset p7 \
         -cq 35 \
         -c:a copy "$out"
-done
+    status=$?
+
+    case "$status" in
+        130|143) on_signal "$status" ;;
+        0) ;;
+        *) printf '%s  ！ffmpeg 处理失败: %s%s\n' \
+               "$COLOR_ERROR" "$f" "$COLOR_RESET" ;;
+    esac
+done < <(find_videos)
