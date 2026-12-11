@@ -10,9 +10,18 @@ else
     COLOR_ERROR=""
 fi
 
+current_temp=""
+cleanup_temp() {
+    if [ -n "$current_temp" ] && [ -e "$current_temp" ]; then
+        rm -f -- "$current_temp"
+    fi
+    current_temp=""
+}
+
 on_signal() {
     trap - INT TERM
     printf '\n%s已中断，退出脚本。%s\n' "$COLOR_ERROR" "$COLOR_RESET"
+    cleanup_temp
     exit "$1"
 }
 
@@ -41,6 +50,9 @@ while IFS= read -r -d '' f; do
 
     printf '%s[%d/%d] 压缩: %s%s\n' \
         "$COLOR_PROGRESS" "$index" "$total" "$f" "$COLOR_RESET"
+    temp="${out%.*}.part.$$.${out##*.}"
+    current_temp="$temp"
+
     ffmpeg -hide_banner \
         -nostdin -y \
         -threads 0 \
@@ -49,13 +61,23 @@ while IFS= read -r -d '' f; do
         -pix_fmt yuv420p \
         -preset p7 \
         -cq 35 \
-        -c:a copy "$out"
+        -c:a copy "$temp"
     status=$?
 
     case "$status" in
         130|143) on_signal "$status" ;;
-        0) ;;
+        0)
+            if mv -f -- "$temp" "$out"; then
+                current_temp=""
+            else
+                cleanup_temp
+                printf '%s  ！无法保存输出文件: %s%s\n' \
+                    "$COLOR_ERROR" "$out" "$COLOR_RESET"
+            fi
+            ;;
         *) printf '%s  ！ffmpeg 处理失败: %s%s\n' \
-               "$COLOR_ERROR" "$f" "$COLOR_RESET" ;;
+               "$COLOR_ERROR" "$f" "$COLOR_RESET"
+           cleanup_temp
+           ;;
     esac
 done < <(find_videos)

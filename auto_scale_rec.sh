@@ -47,9 +47,18 @@ else
     COLOR_ERROR=""
 fi
 
+current_temp=""
+cleanup_temp() {
+    if [[ -n $current_temp && -e $current_temp ]]; then
+        rm -f -- "$current_temp"
+    fi
+    current_temp=""
+}
+
 on_signal() {
     trap - INT TERM
     printf '\n%s已中断，退出脚本。%s\n' "$COLOR_ERROR" "$COLOR_RESET"
+    cleanup_temp
     exit "$1"
 }
 
@@ -151,7 +160,7 @@ process_video() {
     local input="$1"
     local index="$2"
     local total="$3"
-    local dir filename out w h
+    local dir filename out temp status w h
 
     dir=$(dirname "$input")
     filename=$(basename "$input")
@@ -168,6 +177,8 @@ process_video() {
 
     printf '%s[%d/%d] 压缩      %s  %s%s\n' \
         "$COLOR_PROGRESS" "$index" "$total" "$desc" "$input" "$COLOR_RESET"
+    temp="${out%.*}.part.$$.${out##*.}"
+    current_temp="$temp"
 
     ffmpeg -hide_banner \
         -nostdin -y \
@@ -178,14 +189,24 @@ process_video() {
         -pix_fmt yuv420p \
         -preset "$NVENC_PRESET" \
         -cq "$NVENC_CQ" \
-        -c:a copy "$out"
+        -c:a copy "$temp"
     status=$?
 
     case "$status" in
         130|143) on_signal "$status" ;;
-        0) ;;
+        0)
+            if mv -f -- "$temp" "$out"; then
+                current_temp=""
+            else
+                cleanup_temp
+                printf '%s  ！无法保存输出文件: %s%s\n' \
+                    "$COLOR_ERROR" "$out" "$COLOR_RESET"
+            fi
+            ;;
         *) printf '%s  ！ffmpeg 处理失败: %s%s\n' \
-               "$COLOR_ERROR" "$input" "$COLOR_RESET" ;;
+               "$COLOR_ERROR" "$input" "$COLOR_RESET"
+           cleanup_temp
+           ;;
     esac
 }
 
