@@ -127,6 +127,8 @@ configure_scaling() {
 
 process_video() {
     local input="$1"
+    local index="$2"
+    local total="$3"
     local dir filename out w h
 
     dir=$(dirname "$input")
@@ -134,14 +136,14 @@ process_video() {
     out="$dir/${OUTPUT_PREFIX}${filename}"
 
     if [[ -e "$out" ]]; then
-        echo "跳过      $input  （输出已存在: $out）"
+        echo "[$index/$total] 跳过      $input  （输出已存在: $out）"
         return 0
     fi
 
     read -r w h < <(get_wh "$input")
     configure_scaling "$w" "$h"
 
-    echo "压缩      ${desc}  $input"
+    echo "[$index/$total] 压缩      ${desc}  $input"
 
     ffmpeg -hide_banner \
         -nostdin -y \
@@ -160,8 +162,16 @@ echo "目标等效分辨率     : sqrt(宽*高) ≈ $TARGET_GM  (像素数 > $TA
 echo "整数比分母上限     : $MAX_Q    复杂度惩罚 = $COMPLEXITY_PENALTY"
 echo
 
-find "$WORK_DIR" -type f ! -iname "${OUTPUT_PREFIX}*" \( -iname "*.mp4" -o -iname "*.mkv" -o -iname "*.avi" \
-    -o -iname "*.mov" -o -iname "*.flv" -o -iname "*.webm" \) -print0 |
+find_videos() {
+    find "$WORK_DIR" -type f ! -iname "${OUTPUT_PREFIX}*" \( -iname "*.mp4" -o -iname "*.mkv" -o -iname "*.avi" \
+        -o -iname "*.mov" -o -iname "*.flv" -o -iname "*.webm" \) -print0
+}
+
+total=$(( $(find_videos | tr -cd '\0' | wc -c) ))
+index=0
+
+find_videos |
 while IFS= read -r -d '' f; do
-    process_video "$f"
+    index=$((index + 1))
+    process_video "$f" "$index" "$total"
 done
