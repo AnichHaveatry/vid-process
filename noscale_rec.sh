@@ -1,4 +1,13 @@
-if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+#!/usr/bin/env bash
+#
+# 递归重新编码视频，输出到同目录的 half_* 文件。
+# 先写入临时文件，成功后再改名；中断或失败时删除临时文件。
+#
+set -u
+
+OUTPUT_PREFIX="half_"
+
+if [[ -t 1 && -z ${NO_COLOR:-} ]]; then
     COLOR_RESET=$'\033[0m'
     COLOR_PROGRESS=$'\033[1;32m'
     COLOR_SKIP=$'\033[1;33m'
@@ -10,12 +19,12 @@ else
     COLOR_ERROR=""
 fi
 
-current_temp=""
+temp_path=""
+
 cleanup_temp() {
-    if [ -n "$current_temp" ] && [ -e "$current_temp" ]; then
-        rm -f -- "$current_temp"
-    fi
-    current_temp=""
+    [[ -z $temp_path ]] && return
+    rm -f -- "$temp_path"
+    temp_path=""
 }
 
 on_signal() {
@@ -28,35 +37,45 @@ on_signal() {
 trap 'on_signal 130' INT
 trap 'on_signal 143' TERM
 
-find_videos() {
-    find . -type f ! -iname "half_*" \( -iname "*.mp4" -o -iname "*.mkv" -o -iname "*.avi" -o -iname "*.mov" -o -iname "*.flv" -o -iname "*.webm" \) -print0
+print_status() {
+    printf '%s%s%s\n' "$1" "$2" "$COLOR_RESET"
 }
 
-total=$(( $(find_videos | tr -cd '\0' | wc -c) ))
-index=0
+find_videos() {
+    find . -type f ! -iname "${OUTPUT_PREFIX}*" \
+        \( -iname "*.mp4" -o -iname "*.mkv" -o -iname "*.avi" \
+        -o -iname "*.mov" -o -iname "*.flv" -o -iname "*.webm" \) \
+        -print0
+}
 
-# 使用进程替代让 while 在当前 shell 中运行，确保 Ctrl+C 能退出整个脚本。
-while IFS= read -r -d '' f; do
-    index=$((index + 1))
-    dir=$(dirname "$f")
-    filename=$(basename "$f")
-    out="$dir/half_$filename"
+process_video() {
+    local input="$1"
+    local number="$2"
+    local total="$3"
+    local dir name output temp status
 
-    if [ -e "$out" ]; then
-        printf '%s[%d/%d] 跳过（输出已存在）: %s%s\n' \
-            "$COLOR_SKIP" "$index" "$total" "$f" "$COLOR_RESET"
-        continue
+    if [[ $input == */* ]]; then
+        dir=${input%/*}
+    else
+        dir="."
+    fi
+    name=${input##*/}
+    output="$dir/${OUTPUT_PREFIX}${name}"
+
+    if [[ -e $output ]]; then
+        print_status "$COLOR_SKIP" "[$number/$total] 跳过（输出已存在）: $input"
+        return
     fi
 
-    printf '%s[%d/%d] 压缩: %s%s\n' \
-        "$COLOR_PROGRESS" "$index" "$total" "$f" "$COLOR_RESET"
-    temp="${out%.*}.part.$$.${out##*.}"
-    current_temp="$temp"
+    print_status "$COLOR_PROGRESS" "[$number/$total] 压缩: $input"
+
+    temp="${output%.*}.part.$$.${output##*.}"
+    temp_path="$temp"
 
     ffmpeg -hide_banner \
         -nostdin -y \
         -threads 0 \
-        -i "$f" \
+        -i "$input" \
         -c:v h264_nvenc \
         -pix_fmt yuv420p \
         -preset p7 \
@@ -64,20 +83,29 @@ while IFS= read -r -d '' f; do
         -c:a copy "$temp"
     status=$?
 
-    case "$status" in
-        130|143) on_signal "$status" ;;
-        0)
-            if mv -f -- "$temp" "$out"; then
-                current_temp=""
-            else
-                cleanup_temp
-                printf '%s  ！无法保存输出文件: %s%s\n' \
-                    "$COLOR_ERROR" "$out" "$COLOR_RESET"
-            fi
-            ;;
-        *) printf '%s  ！ffmpeg 处理失败: %s%s\n' \
-               "$COLOR_ERROR" "$f" "$COLOR_RESET"
-           cleanup_temp
-           ;;
-    esac
-done < <(find_videos)
+    if (( status == 130 || status == 143 )); then
+        on_signal "$status"
+    fi
+
+    if (( status != 0 )); then
+        cleanup_temp
+        print_status "$COLOR_ERROR" "  ！ffmpeg 处理失败: $input"
+        return
+    fi
+
+    if ! mv -f -- "$temp" "$output"; then
+        cleanup_temp
+        print_status "$COLOR_ERROR" "  ！无法保存输出文件: $output"
+        return
+    fi
+
+    temp_path=""
+}
+
+videos=()
+mapfile -d '' videos < <(find_videos)
+
+total=${#videos[@]}
+for ((index = 0; index < total; index++)); do
+    process_video "${videos[index]}" "$((index + 1))" "$total"
+done
